@@ -49,7 +49,6 @@ async def test_anthropic_success(provider):
         "model": "claude-sonnet-5-5",
         "max_tokens": 64,
         "messages": [{"role": "user", "content": "2+2"}],
-        "temperature": 0.0,
     }
 
     assert c.text == "42"
@@ -75,16 +74,47 @@ async def test_anthropic_default_max_tokens_and_system(provider):
 
 
 @respx.mock
-async def test_anthropic_sends_temperature(provider):
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-3-5-sonnet-20241022",
+        "claude-sonnet-4-20250514",
+        "claude-haiku-4-5-20251001",
+        "anthropic/claude-opus-4-6",
+    ],
+)
+async def test_anthropic_sends_temperature_to_older_models(provider, model):
     route = respx.post(URL).mock(
         return_value=httpx.Response(
             200, json={"content": [{"type": "text", "text": "ok"}], "usage": {}}
         )
     )
-    await provider.complete("hi")
+    await provider.complete("hi", model=model)
     assert json.loads(route.calls.last.request.content)["temperature"] == 0.0
-    await provider.complete("hi", temperature=0.7)
+    await provider.complete("hi", model=model, temperature=0.7)
     assert json.loads(route.calls.last.request.content)["temperature"] == 0.7
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-opus-4-7",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "anthropic/claude-haiku-5-5",
+        "claude-fable-5-1",
+        None,  # provider default (claude-sonnet-5-5)
+    ],
+)
+async def test_anthropic_omits_temperature_for_models_that_reject_it(provider, model):
+    route = respx.post(URL).mock(
+        return_value=httpx.Response(
+            200, json={"content": [{"type": "text", "text": "ok"}], "usage": {}}
+        )
+    )
+    await provider.complete("hi", model=model, temperature=0.0)
+    assert "temperature" not in json.loads(route.calls.last.request.content)
 
 
 @respx.mock

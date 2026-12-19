@@ -4,11 +4,18 @@ Model IDs may carry an ``anthropic/`` routing prefix (``--model
 anthropic/<model-id>``); it is stripped before the request is sent.
 Anthropic reports token counts as ``usage.input_tokens`` and
 ``usage.output_tokens``.
+
+Claude 4.7 and later models (including every Claude 5.x model) return HTTP 400
+when ``temperature`` is set to anything but its default, so the harness's
+temperature is only sent to the older models that accept it (Claude 3.x and
+Claude 4 through 4.6). Newer and unrecognised models get no ``temperature``
+and run at Anthropic's default.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import time
 from typing import Any, Dict, Optional
 
@@ -27,6 +34,24 @@ def normalize_model(model: str) -> str:
     """Strip a leading ``anthropic/`` routing prefix if present."""
     prefix = "anthropic/"
     return model[len(prefix):] if model.startswith(prefix) else model
+
+
+# claude-sonnet-4-20250514, claude-opus-4-1, claude-haiku-4-5-20251001, ...
+_CLAUDE_4_RE = re.compile(r"^claude-(?:opus|sonnet|haiku)-4(?:-(\d{1,2}))?(?:-|$)")
+
+
+def supports_temperature(model: str) -> bool:
+    """True if the model accepts a non-default ``temperature``.
+
+    Only Claude 3.x and Claude 4.0-4.6 do; 4.7+ and 5.x reject it with a 400.
+    """
+    model = normalize_model(model)
+    if model.startswith("claude-3"):
+        return True
+    m = _CLAUDE_4_RE.match(model)
+    if m:
+        return m.group(1) is None or int(m.group(1)) <= 6
+    return False
 
 
 @register("anthropic")
@@ -76,8 +101,9 @@ class AnthropicProvider(Provider):
             "model": normalize_model(model or self.model),
             "max_tokens": max_tokens if max_tokens is not None else DEFAULT_MAX_TOKENS,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": temperature,
         }
+        if supports_temperature(payload["model"]):
+            payload["temperature"] = temperature
         if system:
             payload["system"] = system
         payload.update(kwargs)
