@@ -13,12 +13,16 @@ from harness.diff import compare, format_diff, load_artifact
 from harness.eval_file import load_suite
 from harness.report import report
 from harness.runner import run_suite
+from harness.version import __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="harness",
         description="Run structured evaluations against an LLM provider, and diff runs.",
+    )
+    p.add_argument(
+        "--version", action="version", version=f"llm-eval-harness {__version__}"
     )
     sub = p.add_subparsers(dest="command")
 

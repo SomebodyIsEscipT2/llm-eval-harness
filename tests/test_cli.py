@@ -1,6 +1,9 @@
 """Tests for the diff CLI subcommand argument handling."""
 
-from harness.cli import build_parser
+import pytest
+
+from harness.cli import build_parser, main
+from harness.version import __version__
 
 
 def test_diff_subcommand_parses():
@@ -41,3 +44,10 @@ def test_diff_no_fail_flag():
     parser = build_parser()
     args = parser.parse_args(["diff", "a.json", "b.json", "--no-fail-on-regression"])
     assert args.fail_on_regression is False
+
+
+def test_version_flag(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"llm-eval-harness {__version__}"
