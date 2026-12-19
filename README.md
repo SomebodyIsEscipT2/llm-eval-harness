@@ -67,20 +67,12 @@ cases:
     tags: [math, reasoning]
 ```
 
-### Scorers (v0.1)
-
-| Scorer | Spec | Passes when |
-| --- | --- | --- |
-| Exact match | `exact` / `exact:ci` | Output equals expected (optionally case-insensitive) |
-| Contains | `{type: contains}` | Output contains the needle(s) |
-| Regex | `{type: regex, pattern: "..."}` | Output matches the pattern |
-
 ## Architecture
 
 ```
 src/harness/
-  providers/     one interface, many backends (openrouter built in)
-  scorers/       exact · contains · regex   (json-schema · llm-judge planned)
+  providers/     one interface, many backends (openrouter · openai_compat · ollama)
+  scorers/       exact · contains · regex · json_schema · llm_judge
   eval_file.py   YAML/JSON suite loading
   runner.py      async execution, retries, token/latency capture
   report.py      summary + per-case tables
