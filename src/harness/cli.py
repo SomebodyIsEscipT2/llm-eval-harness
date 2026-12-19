@@ -25,7 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
     # --- run (default) ---
     run = sub.add_parser("run", help="Run an eval suite")
     run.add_argument("eval_file", help="Path to a .json/.yaml eval suite")
-    run.add_argument("--provider", default="openrouter")
+    run.add_argument(
+        "--provider",
+        default=None,
+        help="Provider name (default: inferred from --model, else openrouter)",
+    )
     run.add_argument("--model", default=None)
     run.add_argument("--concurrency", type=int, default=4)
     run.add_argument("--retries", type=int, default=1)
@@ -72,6 +76,19 @@ def _normalize_argv(argv: Optional[list]) -> Optional[list]:
     return argv
 
 
+def resolve_provider(provider: Optional[str], model: Optional[str]) -> str:
+    """Pick the provider: explicit ``--provider`` wins, else infer from model.
+
+    ``anthropic/<id>`` routes to the direct Anthropic provider; everything
+    else defaults to OpenRouter.
+    """
+    if provider:
+        return provider
+    if model and model.startswith("anthropic/"):
+        return "anthropic"
+    return "openrouter"
+
+
 async def _arun(args: argparse.Namespace) -> int:
     try:
         suite = load_suite(args.eval_file)
@@ -84,7 +101,7 @@ async def _arun(args: argparse.Namespace) -> int:
     from harness.pricing import load_prices
 
     try:
-        provider_cls = get_provider(args.provider)
+        provider_cls = get_provider(resolve_provider(args.provider, args.model))
     except KeyError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

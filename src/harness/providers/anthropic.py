@@ -1,0 +1,130 @@
+"""Anthropic (Claude) provider, calling the Messages API directly.
+
+Model IDs may carry an ``anthropic/`` routing prefix (``--model
+anthropic/<model-id>``); it is stripped before the request is sent.
+Anthropic reports token counts as ``usage.input_tokens`` and
+``usage.output_tokens``.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from typing import Any, Dict, Optional
+
+import httpx
+
+from harness.providers import register
+from harness.providers.base import Completion, Provider, ProviderError, Usage
+
+DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
+DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MAX_TOKENS = 1024
+API_VERSION = "2023-06-01"
+
+
+def normalize_model(model: str) -> str:
+    """Strip a leading ``anthropic/`` routing prefix if present."""
+    prefix = "anthropic/"
+    return model[len(prefix):] if model.startswith(prefix) else model
+
+
+@register("anthropic")
+class AnthropicProvider(Provider):
+    name = "anthropic"
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        *,
+        base_url: str = DEFAULT_BASE_URL,
+        model: str = DEFAULT_MODEL,
+        timeout: float = 60.0,
+        client: Optional[httpx.AsyncClient] = None,
+        verify: Any = None,
+    ) -> None:
+        key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
+        if not key:
+            raise ProviderError(
+                "ANTHROPIC_API_KEY is not set and no api_key was provided."
+            )
+        self.api_key = key
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout = timeout
+        self._client = client
+        self._owns_client = client is None
+        self.verify = verify if verify is not None else True
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=self.timeout, verify=self.verify)
+            self._owns_client = True
+        return self._client
+
+    async def complete(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.0,
+        max_tokens: Optional[int] = None,
+        **kwargs: Any,
+    ) -> Completion:
+        # temperature is accepted for interface compatibility but not sent:
+        # pass it through kwargs to set it explicitly.
+        payload: Dict[str, Any] = {
+            "model": normalize_model(model or self.model),
+            "max_tokens": max_tokens if max_tokens is not None else DEFAULT_MAX_TOKENS,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if system:
+            payload["system"] = system
+        payload.update(kwargs)
+
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": API_VERSION,
+            "content-type": "application/json",
+        }
+
+        client = self._get_client()
+        started = time.perf_counter()
+        try:
+            resp = await client.post(
+                f"{self.base_url}/messages", json=payload, headers=headers
+            )
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Anthropic request failed: {exc}") from exc
+        latency_ms = (time.perf_counter() - started) * 1000.0
+
+        if resp.status_code >= 400:
+            raise ProviderError(
+                f"Anthropic returned {resp.status_code}: {resp.text[:300]}"
+            )
+        data = resp.json()
+        blocks = data.get("content")
+        if not isinstance(blocks, list):
+            raise ProviderError(f"Unexpected Anthropic response shape: {data}")
+        text = "".join(
+            b.get("text", "")
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        )
+
+        u = data.get("usage") or {}
+        prompt_tokens = int(u.get("input_tokens", 0) or 0)
+        completion_tokens = int(u.get("output_tokens", 0) or 0)
+        return Completion(
+            text=text,
+            model=data.get("model", payload["model"]),
+            usage=Usage(prompt_tokens, completion_tokens, prompt_tokens + completion_tokens),
+            latency_ms=latency_ms,
+            raw=data,
+        )
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._owns_client:
+            await self._client.aclose()
+            self._client = None

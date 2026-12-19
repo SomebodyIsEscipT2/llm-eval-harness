@@ -220,8 +220,14 @@ machine-readable diff.
 | OpenRouter | `openrouter` | `OPENROUTER_API_KEY`; model IDs like `openai/gpt-4o-mini` |
 | OpenAI-compatible | `openai_compat` | `OPENAI_API_KEY`; works with Groq, Together, vLLM, LM Studio via `--base-url` |
 | Ollama (local) | `ollama` | No key; talks to `http://localhost:11434` |
+| Anthropic (Claude) | `anthropic` | `ANTHROPIC_API_KEY`; calls the Messages API directly. Chosen automatically for `--model anthropic/<model-id>` |
+
+When `--provider` is omitted, an `anthropic/` model prefix selects the
+Anthropic provider and anything else uses OpenRouter. To reach Claude through
+OpenRouter instead, pass `--provider openrouter` explicitly.
 
 ```bash
+harness run evals/arithmetic.yaml --model anthropic/claude-sonnet-5-5
 harness run evals/arithmetic.yaml --provider ollama --model llama3.1
 harness run evals/arithmetic.yaml --provider openai_compat --model gpt-4o-mini
 ```
