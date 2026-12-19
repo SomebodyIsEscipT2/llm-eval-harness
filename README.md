@@ -67,6 +67,21 @@ cases:
     tags: [math, reasoning]
 ```
 
+### Validating eval files
+
+Check eval files before spending tokens. `validate` loads each file and builds
+every case's scorer exactly as a run would, but never calls a model or the
+network (no API key needed):
+
+```bash
+harness validate evals/*.yaml
+```
+
+It prints `OK   <file>` for each valid file and exits 0. For an invalid file
+(bad YAML/JSON, no cases, a case missing `input`, an unknown scorer type, an
+invalid regex pattern, …) it prints `FAIL <file>: <reason>`, keeps checking the
+remaining files, and exits 1.
+
 ## Architecture
 
 ```
