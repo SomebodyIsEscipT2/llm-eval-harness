@@ -49,6 +49,7 @@ async def test_anthropic_success(provider):
         "model": "claude-sonnet-5-5",
         "max_tokens": 64,
         "messages": [{"role": "user", "content": "2+2"}],
+        "temperature": 0.0,
     }
 
     assert c.text == "42"
@@ -71,6 +72,19 @@ async def test_anthropic_default_max_tokens_and_system(provider):
     assert body["system"] == "be brief"
     assert c.text == "ok"
     assert c.usage.total_tokens == 0
+
+
+@respx.mock
+async def test_anthropic_sends_temperature(provider):
+    route = respx.post(URL).mock(
+        return_value=httpx.Response(
+            200, json={"content": [{"type": "text", "text": "ok"}], "usage": {}}
+        )
+    )
+    await provider.complete("hi")
+    assert json.loads(route.calls.last.request.content)["temperature"] == 0.0
+    await provider.complete("hi", temperature=0.7)
+    assert json.loads(route.calls.last.request.content)["temperature"] == 0.7
 
 
 @respx.mock

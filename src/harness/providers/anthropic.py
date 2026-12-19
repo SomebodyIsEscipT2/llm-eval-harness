@@ -72,12 +72,11 @@ class AnthropicProvider(Provider):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Completion:
-        # temperature is accepted for interface compatibility but not sent:
-        # pass it through kwargs to set it explicitly.
         payload: Dict[str, Any] = {
             "model": normalize_model(model or self.model),
             "max_tokens": max_tokens if max_tokens is not None else DEFAULT_MAX_TOKENS,
             "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
         }
         if system:
             payload["system"] = system
