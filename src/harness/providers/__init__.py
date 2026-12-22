@@ -35,3 +35,4 @@ def get(name: str) -> Type[Provider]:
 from harness.providers import openrouter as _openrouter  # noqa: E402,F401
 from harness.providers import openai_compat as _openai  # noqa: E402,F401
 from harness.providers import ollama as _ollama  # noqa: E402,F401
+from harness.providers import anthropic as _anthropic  # noqa: E402,F401
