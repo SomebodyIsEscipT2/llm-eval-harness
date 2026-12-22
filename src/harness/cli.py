@@ -56,6 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
     )
 
+    # --- validate ---
+    validate = sub.add_parser(
+        "validate", help="Check eval files offline (no model or network calls)"
+    )
+    validate.add_argument("files", nargs="+", metavar="FILE")
+
     p.add_argument("legacy", nargs="?", help=argparse.SUPPRESS)
     return p
 
@@ -70,7 +76,7 @@ def _normalize_argv(argv: Optional[list]) -> Optional[list]:
         argv = sys.argv[1:]
     else:
         argv = list(argv)
-    known = {"run", "diff"}
+    known = {"run", "diff", "validate"}
     if argv and argv[0] not in known and not argv[0].startswith("-"):
         argv = ["run"] + argv
     return argv
@@ -151,12 +157,66 @@ def _run_diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _validate_file(path: str) -> Optional[str]:
+    """Load one eval file and build its scorers; return a reason if invalid.
+
+    Mirrors what a real run does (``load_suite`` + ``build_scorer`` per case)
+    but never constructs a provider, so no network is touched.
+    """
+    import yaml
+
+    from harness.scorers import build as build_scorer
+
+    p = Path(path)
+    if p.is_dir():
+        return "is a directory, not an eval file"
+    try:
+        suite = load_suite(p)
+    except FileNotFoundError:
+        return "file not found"
+    except json.JSONDecodeError as exc:
+        return f"invalid JSON: {exc}"
+    except yaml.YAMLError as exc:
+        return f"invalid YAML: {exc}"
+    except AttributeError:
+        # load_suite calls dict methods on the document and on each case.
+        return "expected a mapping with a 'cases' list of mappings"
+    except Exception as exc:  # bad case shapes, unreadable files, ...
+        return str(exc) or type(exc).__name__
+
+    for i, case in enumerate(suite.cases):
+        try:
+            build_scorer(case.scorer)
+        except KeyError as exc:
+            msg = exc.args[0] if exc.args else ""
+            if isinstance(msg, str) and msg.startswith("Unknown scorer"):
+                return f"case #{i}: {msg}"
+            return f"case #{i}: scorer spec missing key {msg!r}"
+        except Exception as exc:  # bad regex, unexpected scorer options, ...
+            return f"case #{i}: invalid scorer {case.scorer!r}: {exc}"
+    return None
+
+
+def _run_validate(args: argparse.Namespace) -> int:
+    ok = True
+    for path in args.files:
+        reason = _validate_file(path)
+        if reason is None:
+            print(f"OK   {path}")
+        else:
+            ok = False
+            print(f"FAIL {path}: {reason}")
+    return 0 if ok else 1
+
+
 def main(argv: Optional[list] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(_normalize_argv(argv))
     try:
         if args.command == "diff":
             return _run_diff(args)
+        if args.command == "validate":
+            return _run_validate(args)
         return asyncio.run(_arun(args))
     except KeyboardInterrupt:
         return 130
