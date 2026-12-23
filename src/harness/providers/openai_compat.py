@@ -14,7 +14,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage
+from harness.providers.base import Completion, Provider, ProviderError, Usage, read_json
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
@@ -94,7 +94,7 @@ class OpenAICompatProvider(Provider):
 
         if resp.status_code >= 400:
             raise ProviderError(f"returned {resp.status_code}: {resp.text[:300]}")
-        data = resp.json()
+        data = read_json(resp, "OpenAI-compatible endpoint")
         try:
             text = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:

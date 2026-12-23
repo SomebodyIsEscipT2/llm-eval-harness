@@ -18,7 +18,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage
+from harness.providers.base import Completion, Provider, ProviderError, Usage, read_json
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-4o-mini"
@@ -121,7 +121,7 @@ class OpenRouterProvider(Provider):
             raise ProviderError(
                 f"OpenRouter returned {resp.status_code}: {resp.text[:300]}"
             )
-        data = resp.json()
+        data = read_json(resp, "OpenRouter")
 
         try:
             text = data["choices"][0]["message"]["content"] or ""

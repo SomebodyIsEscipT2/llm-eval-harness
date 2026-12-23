@@ -6,6 +6,8 @@ import abc
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from harness.providers.base import Usage
+
 
 @dataclass
 class Score:
@@ -13,11 +15,15 @@ class Score:
 
     ``passed`` is the headline verdict; ``score`` is a 0..1 value for
     partial credit; ``detail`` explains a failure for the report.
+    ``judge_model`` and ``judge_usage`` are set only when a model did the
+    grading, so its tokens are never mixed with the tested model's.
     """
 
     passed: bool
     score: float = 1.0
     detail: Optional[str] = None
+    judge_model: Optional[str] = None
+    judge_usage: Optional[Usage] = None
 
 
 class Scorer(abc.ABC):
@@ -32,6 +38,12 @@ class Scorer(abc.ABC):
     @abc.abstractmethod
     def score(self, output: str, expected: Optional[str] = None, **kwargs: Any) -> Score:
         raise NotImplementedError
+
+    async def ascore(
+        self, output: str, expected: Optional[str] = None, **kwargs: Any
+    ) -> Score:
+        """What the runner calls. Scorers that need a model override this."""
+        return self.score(output, expected, **kwargs)
 
 
 class ExactMatch(Scorer):

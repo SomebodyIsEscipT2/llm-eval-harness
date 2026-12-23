@@ -39,6 +39,23 @@ class ProviderError(RuntimeError):
     """Raised when a provider call fails irrecoverably."""
 
 
+def read_json(resp: Any, name: str) -> Dict[str, Any]:
+    """The JSON object in an HTTP response, or ProviderError if there isn't one.
+
+    A 200 is no guarantee: proxies and gateways answer with HTML error pages.
+    """
+    try:
+        data = resp.json()
+    except ValueError as exc:  # not JSON, or not even text
+        raise ProviderError(
+            f"{name} returned {resp.status_code} with a body that isn't JSON: "
+            f"{resp.text[:300]!r}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ProviderError(f"Unexpected {name} response shape: {str(data)[:300]}")
+    return data
+
+
 class Provider(abc.ABC):
     """Base class every backend implements.
 

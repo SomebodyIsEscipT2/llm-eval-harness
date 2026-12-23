@@ -11,6 +11,7 @@ from typing import Optional
 
 from harness.diff import compare, format_diff, load_artifact
 from harness.eval_file import load_suite
+from harness.providers import resolve_provider
 from harness.report import report
 from harness.runner import run_suite
 from harness.version import __version__
@@ -86,19 +87,6 @@ def _normalize_argv(argv: Optional[list]) -> Optional[list]:
     return argv
 
 
-def resolve_provider(provider: Optional[str], model: Optional[str]) -> str:
-    """Pick the provider: explicit ``--provider`` wins, else infer from model.
-
-    ``anthropic/<id>`` routes to the direct Anthropic provider; everything
-    else defaults to OpenRouter.
-    """
-    if provider:
-        return provider
-    if model and model.startswith("anthropic/"):
-        return "anthropic"
-    return "openrouter"
-
-
 async def _arun(args: argparse.Namespace) -> int:
     try:
         suite = load_suite(args.eval_file)
@@ -138,6 +126,9 @@ async def _arun(args: argparse.Namespace) -> int:
             retries=args.retries,
             prices=prices,
         )
+    except ProviderError as exc:  # a judge that can't start; no model was called
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     finally:
         await provider.aclose()
 

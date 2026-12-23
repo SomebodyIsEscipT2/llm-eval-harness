@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage
+from harness.providers.base import Completion, Provider, ProviderError, Usage, read_json
 
 DEFAULT_BASE_URL = "http://localhost:11434"
 DEFAULT_MODEL = "llama3.1"
@@ -78,7 +78,7 @@ class OllamaProvider(Provider):
             raise ProviderError(
                 f"Ollama returned {resp.status_code}: {resp.text[:300]}"
             )
-        data = resp.json()
+        data = read_json(resp, "Ollama")
         text = data.get("response", "")
         prompt_tokens = int(data.get("prompt_eval_count", 0) or 0)
         completion_tokens = int(data.get("eval_count", 0) or 0)

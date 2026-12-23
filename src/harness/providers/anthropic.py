@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage
+from harness.providers.base import Completion, Provider, ProviderError, Usage, read_json
 
 DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 DEFAULT_MODEL = "claude-sonnet-5-5"
@@ -128,7 +128,7 @@ class AnthropicProvider(Provider):
             raise ProviderError(
                 f"Anthropic returned {resp.status_code}: {resp.text[:300]}"
             )
-        data = resp.json()
+        data = read_json(resp, "Anthropic")
         blocks = data.get("content")
         if not isinstance(blocks, list):
             raise ProviderError(f"Unexpected Anthropic response shape: {data}")

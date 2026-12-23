@@ -67,6 +67,17 @@ cases:
     tags: [math, reasoning]
 ```
 
+Put `input` and `expected` in quotes. Unquoted numbers are turned into text
+(`expected: 4` becomes `"4"`), but YAML may rewrite them first: `1.10` becomes
+`"1.1"`. Unquoted `yes`, `no` and dates, and lists or mappings, are rejected
+with a message naming the case.
+
+### When a case goes wrong
+
+One bad case never loses the rest of the run. If a provider keeps failing or
+replies with something that isn't JSON, or a scorer hits an error, that case
+fails with the reason in its `error` field and the other cases still finish.
+
 ### Validating eval files
 
 Check eval files before spending tokens. `validate` loads each file and builds
@@ -78,8 +89,9 @@ harness validate evals/*.yaml
 ```
 
 It prints `OK   <file>` for each valid file and exits 0. For an invalid file
-(bad YAML/JSON, no cases, a case missing `input`, an unknown scorer type, an
-invalid regex pattern, …) it prints `FAIL <file>: <reason>`, keeps checking the
+(bad YAML/JSON, no cases, a case missing `input`, an unquoted `yes` in
+`expected`, an unknown scorer type or judge provider, an invalid regex
+pattern, …) it prints `FAIL <file>: <reason>`, keeps checking the
 remaining files, and exits 1.
 
 ## Architecture
@@ -99,7 +111,8 @@ Design notes:
 - **Providers stay dumb.** A provider returns a completion; it never scores,
   retries, or persists. That keeps adding a backend to ~50 lines.
 - **Scorers stay pure.** Given output and expected, return pass/fail + score.
-  No network. Trivially testable.
+  No network, so trivially testable. The one exception is `llm_judge`, which
+  asks a model; the runner hands it a provider.
 - **The runner owns the hard parts.** Concurrency, retries with backoff, and
   recording usage so a run is reproducible.
 
@@ -168,8 +181,21 @@ defaults:
   scorer:
     type: llm_judge
     judge_model: openai/gpt-4o-mini
+    judge_provider: openrouter   # optional
     threshold: 0.7
 ```
+
+`judge_provider` is any name from [Providers](#providers). Without it, the
+provider is inferred from `judge_model` the same way as for `--model`: an
+`anthropic/` prefix uses Anthropic directly and anything else uses OpenRouter.
+The judge needs its own provider's API key, even when the tested model runs
+elsewhere. If that key is missing, the run stops with exit code 2 before any
+model is called.
+
+The judge sees the case's `input`, its `expected` value if there is one, and
+the answer. The JSON artifact lists the judges under `judges` and keeps their
+tokens in `judge_usage`, separate from the tested model's `usage`. The
+estimated cost covers the tested model only, not the judge.
 
 ## TLS-intercepting environments
 
