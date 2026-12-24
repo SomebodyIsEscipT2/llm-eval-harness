@@ -119,9 +119,8 @@ class LlmJudge(Scorer):
                 judge_prompt, model=self.model, temperature=0.0
             )
         except ProviderError as exc:
-            return Score(
-                False, 0.0, f"judge call failed: {exc}", self.model, Usage()
-            )
+            reason = f"judge call failed: {exc}"
+            return Score(False, 0.0, reason, self.model, Usage(), error=reason)
         return replace(
             self._parse_verdict(completion.text),
             judge_model=self.model,

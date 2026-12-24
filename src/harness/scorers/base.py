@@ -17,6 +17,8 @@ class Score:
     partial credit; ``detail`` explains a failure for the report.
     ``judge_model`` and ``judge_usage`` are set only when a model did the
     grading, so its tokens are never mixed with the tested model's.
+    ``error`` is set when no verdict was reached because the grading model's
+    provider failed, which says nothing about the answer itself.
     """
 
     passed: bool
@@ -24,6 +26,7 @@ class Score:
     detail: Optional[str] = None
     judge_model: Optional[str] = None
     judge_usage: Optional[Usage] = None
+    error: Optional[str] = None
 
 
 class Scorer(abc.ABC):

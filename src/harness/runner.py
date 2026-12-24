@@ -176,6 +176,7 @@ async def _run_case(
         result.detail = verdict.detail
         result.judge_model = verdict.judge_model
         result.judge_usage = verdict.judge_usage
+        result.error = verdict.error
         return result
 
 

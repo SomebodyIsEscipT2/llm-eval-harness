@@ -136,6 +136,10 @@ async def test_judge_failure_fails_only_that_case(use_judge):
     result = await run_suite(load_suite(SUMMARIZATION), AnswerProvider())
     assert [c.passed for c in result.cases] == [False, True]
     assert "judge call failed: down" in result.cases[0].detail
+    # An outage, not a bad answer: it must be recorded like any provider error.
+    assert result.cases[0].error == "judge call failed: down"
+    assert result.cases[0].output == "a summary"
+    assert result.cases[1].error is None
     assert judge.instances[0].closed
 
 
