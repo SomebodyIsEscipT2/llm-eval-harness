@@ -9,6 +9,8 @@ the input text) and classifies each as:
   regressed   passed before, fails now
   still_pass  passed before, passes now
   still_fail  failed before, fails now
+  errored     either run has an error instead of a verdict (provider down,
+              rate limit, ...), so the two can't be compared
   added       only in the candidate
   removed     only in the baseline
 
@@ -31,13 +33,15 @@ from harness.runner import RunResult
 @dataclass
 class CaseDiff:
     index: int
-    status: str  # fixed | regressed | still_pass | still_fail | added | removed
+    status: str  # fixed | regressed | still_pass | still_fail | errored | added | removed
     input: str
     baseline_passed: Optional[bool]
     candidate_passed: Optional[bool]
     baseline_detail: Optional[str] = None
     candidate_detail: Optional[str] = None
     input_changed: bool = False
+    baseline_error: Optional[str] = None
+    candidate_error: Optional[str] = None
 
 
 @dataclass
@@ -67,10 +71,16 @@ class DiffResult:
         return [c for c in self.cases if c.status == "still_fail"]
 
     @property
+    def errored(self) -> List[CaseDiff]:
+        return [c for c in self.cases if c.status == "errored"]
+
+    @property
     def verdict(self) -> str:
         """One word summarising the comparison."""
         if self.regressed:
             return "REGRESSION"
+        if self.errored:
+            return "INCONCLUSIVE"
         if self.fixed:
             return "IMPROVED"
         return "UNCHANGED"
@@ -93,6 +103,7 @@ class DiffResult:
                 "fixed": len(self.fixed),
                 "still_pass": len(self.still_pass),
                 "still_fail": len(self.still_fail),
+                "errored": len(self.errored),
             },
             "cases": [c.__dict__ for c in self.cases],
         }
@@ -124,7 +135,11 @@ def compare(baseline: Dict[str, Any], candidate: Dict[str, Any]) -> DiffResult:
             diffs.append(CaseDiff(i, "removed", b["input"], b["passed"], None))
             continue
         changed = b.get("input") != c.get("input")
-        if b["passed"] and not c["passed"]:
+        # Artifacts from older versions may have no "error" key.
+        b_error, c_error = b.get("error"), c.get("error")
+        if b_error or c_error:
+            status = "errored"
+        elif b["passed"] and not c["passed"]:
             status = "regressed"
         elif not b["passed"] and c["passed"]:
             status = "fixed"
@@ -142,6 +157,8 @@ def compare(baseline: Dict[str, Any], candidate: Dict[str, Any]) -> DiffResult:
                 b.get("detail"),
                 c.get("detail"),
                 changed,
+                b_error,
+                c_error,
             )
         )
 
@@ -183,7 +200,8 @@ def format_diff(result: DiffResult, *, show_all: bool = False) -> str:
         f"regressed  {len(result.regressed)}   "
         f"fixed  {len(result.fixed)}   "
         f"still pass  {len(result.still_pass)}   "
-        f"still fail  {len(result.still_fail)}"
+        f"still fail  {len(result.still_fail)}   "
+        f"errored  {len(result.errored)}"
     )
     lines.append(counts)
 
@@ -196,11 +214,19 @@ def format_diff(result: DiffResult, *, show_all: bool = False) -> str:
             lines.append(f"  #{c.index:<3} {_truncate(c.input)}")
             if c.status in ("regressed", "still_fail") and c.candidate_detail:
                 lines.append(f"        ↳ {c.candidate_detail}")
+            if c.status == "errored":
+                for side, error in (
+                    ("baseline", c.baseline_error),
+                    ("candidate", c.candidate_error),
+                ):
+                    if error:
+                        lines.append(f"        ↳ {side}: {_truncate(error, 200)}")
             if c.input_changed:
                 lines.append("        ⚠ input changed between runs")
 
     block("REGRESSED (passed before, fails now)", result.regressed)
     block("FIXED (failed before, passes now)", result.fixed)
+    block("ERRORED (no verdict in at least one run, not compared)", result.errored)
     if show_all:
         block("STILL FAILING", result.still_fail)
         block("STILL PASSING", result.still_pass)

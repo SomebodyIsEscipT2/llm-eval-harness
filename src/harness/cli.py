@@ -53,12 +53,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="fail_on_regression",
         action="store_true",
         default=True,
-        help="Exit non-zero when a regression is found (default)",
+        help="Exit 1 on a regression, 2 if errored cases leave it unclear (default)",
     )
     diff.add_argument(
         "--no-fail-on-regression",
         dest="fail_on_regression",
         action="store_false",
+        help="Exit 0 whatever the comparison shows",
     )
 
     # --- validate ---
@@ -160,9 +161,11 @@ def _run_diff(args: argparse.Namespace) -> int:
         out_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
         print(f"\ndiff written to {args.json_out}")
 
-    if result.regressed and args.fail_on_regression:
+    if not args.fail_on_regression:
+        return 0
+    if result.regressed:
         return 1
-    return 0
+    return 2 if result.errored else 0
 
 
 def _validate_file(path: str) -> Optional[str]:

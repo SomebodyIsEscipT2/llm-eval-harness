@@ -7,8 +7,8 @@
 **Run structured evaluations against any LLM provider — and see what changed.**
 
 `llm-eval-harness` lets you define test cases for an LLM, run them against a
-provider, and get a clear report: pass rate, cost, latency, and (soon)
-regression diffs between model versions. Static evals you can put in CI.
+provider, and get a clear report: pass rate, cost, latency, and regression
+diffs between model versions. Static evals you can put in CI.
 
 ## Why
 
@@ -211,8 +211,8 @@ HARNESS_TLS_VERIFY=0 harness evals/arithmetic.yaml   # trusted local proxy only
 ## Regression diff
 
 Run a suite twice — before and after a model or prompt change — then diff the
-two artifacts. The command exits non-zero when anything regressed, so it
-drops straight into CI.
+two artifacts. The command exits non-zero when anything regressed or couldn't
+be compared, so it drops straight into CI.
 
 ```bash
 harness run evals/arithmetic.yaml --model openai/gpt-4o-mini --json runs/base.json
@@ -225,7 +225,7 @@ harness diff runs/base.json runs/cand.json
 verdict    REGRESSION
 baseline   openai/gpt-4o-mini  (100.0%)
 candidate  openai/gpt-4o       (66.7%)
-regressed  1   fixed  0   still pass  2   still fail  0
+regressed  1   fixed  0   still pass  2   still fail  0   errored  0
 
 REGRESSED (passed before, fails now)
   #1   7*6?
@@ -233,17 +233,33 @@ REGRESSED (passed before, fails now)
 ```
 
 Each case is classified as `regressed`, `fixed`, `still_pass`, `still_fail`,
-`added`, or `removed`. If a case's input text changed between runs the diff
+`errored`, `added`, or `removed`. A case present in both runs is `errored` when
+either run recorded an `error` for it, such as a provider outage or a rate
+limit. That says nothing about the model, so it never counts as a regression or
+a fix; the diff lists it with its error. If a case's input text changed between runs the diff
 flags it (⚠), so a mis-aligned comparison is visible rather than silent.
 Use `--show-all` to include unchanged cases and `--json out.json` to write a
 machine-readable diff.
 
+| Verdict | When | Exit code |
+| --- | --- | --- |
+| `REGRESSION` | At least one case regressed | 1 |
+| `INCONCLUSIVE` | Nothing regressed, but at least one case errored | 2 |
+| `IMPROVED` | At least one case was fixed, none regressed or errored | 0 |
+| `UNCHANGED` | Anything else | 0 |
+
+`--no-fail-on-regression` makes all four exit 0. An artifact that is missing or
+unreadable always exits 2.
+
 ### CI gate
 
+`harness run` exits 1 when any case fails, which would stop the job before the
+diff. Allow that exit code, so only the comparison decides:
+
 ```yaml
-- run: harness run evals/arithmetic.yaml --json runs/base.json
-- run: harness run evals/arithmetic.yaml --model "$NEW_MODEL" --json runs/cand.json
-- run: harness diff runs/base.json runs/cand.json   # fails on regression
+- run: harness run evals/arithmetic.yaml --json runs/base.json || [ $? -eq 1 ]
+- run: harness run evals/arithmetic.yaml --model "$NEW_MODEL" --json runs/cand.json || [ $? -eq 1 ]
+- run: harness diff runs/base.json runs/cand.json   # fails on a regression or errors
 ```
 
 ## Providers
