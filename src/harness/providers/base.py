@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -54,6 +55,24 @@ def read_json(resp: Any, name: str) -> Dict[str, Any]:
     if not isinstance(data, dict):
         raise ProviderError(f"Unexpected {name} response shape: {str(data)[:300]}")
     return data
+
+
+def tls_verify(explicit: Any = None) -> Any:
+    """The ``verify`` setting for a provider's HTTP client.
+
+    An explicit value wins. Otherwise HARNESS_TLS_VERIFY decides: an "off"
+    word disables verification and anything else is the path of a CA bundle
+    (e.g. for a TLS-intercepting proxy). Unset, empty and "on" words mean the
+    normal check.
+    """
+    if explicit is not None:
+        return explicit
+    env = os.environ.get("HARNESS_TLS_VERIFY", "").strip()
+    if env.lower() in ("", "1", "true", "yes", "on"):
+        return True
+    if env.lower() in ("0", "false", "no", "off"):
+        return False
+    return env
 
 
 class Provider(abc.ABC):

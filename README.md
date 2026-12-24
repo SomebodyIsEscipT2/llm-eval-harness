@@ -208,6 +208,8 @@ HARNESS_TLS_VERIFY=/path/to/ca-bundle.pem harness evals/arithmetic.yaml
 HARNESS_TLS_VERIFY=0 harness evals/arithmetic.yaml   # trusted local proxy only
 ```
 
+It applies to every provider. `0`, `false`, `no` and `off` disable verification.
+
 ## Regression diff
 
 Run a suite twice — before and after a model or prompt change — then diff the
@@ -285,6 +287,20 @@ harness run evals/arithmetic.yaml --model anthropic/claude-sonnet-5-5
 harness run evals/arithmetic.yaml --provider ollama --model llama3.1
 harness run evals/arithmetic.yaml --provider openai_compat --model gpt-4o-mini
 ```
+
+`--base-url` sends the tested model's requests to another server. It works with
+every provider and replaces the default base URL, including any `/v1`:
+
+```bash
+harness run evals/arithmetic.yaml --provider openai_compat \
+  --base-url http://localhost:8000/v1 --model my-model
+harness run evals/arithmetic.yaml --provider ollama \
+  --base-url http://192.168.1.20:11434 --model llama3.1
+```
+
+The provider's API key is sent to that server, so only use one you trust.
+`openai_compat` always needs `OPENAI_API_KEY`; if your server doesn't check
+keys, set it to any value. An `llm_judge` keeps its own provider's default URL.
 
 ## Cost estimation
 

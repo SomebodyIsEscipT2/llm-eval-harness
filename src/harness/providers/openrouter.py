@@ -18,7 +18,14 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage, read_json
+from harness.providers.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    Usage,
+    read_json,
+    tls_verify,
+)
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-4o-mini"
@@ -54,18 +61,7 @@ class OpenRouterProvider(Provider):
         self.model = model
         self.timeout = timeout
         self.app_name = app_name
-        # TLS verification: explicit value wins; otherwise honour
-        # HARNESS_TLS_VERIFY (e.g. behind a TLS-intercepting egress proxy).
-        if verify is not None:
-            self.verify = verify
-        else:
-            env = os.environ.get("HARNESS_TLS_VERIFY")
-            if env is None:
-                self.verify = True
-            elif env.strip().lower() in ("0", "false", "no", "off"):
-                self.verify = False
-            else:
-                self.verify = env  # path to a CA bundle
+        self.verify = tls_verify(verify)
         self._client = client
         self._owns_client = client is None
 

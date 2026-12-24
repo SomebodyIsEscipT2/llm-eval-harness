@@ -22,7 +22,14 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage, read_json
+from harness.providers.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    Usage,
+    read_json,
+    tls_verify,
+)
 
 DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 DEFAULT_MODEL = "claude-sonnet-5-5"
@@ -79,7 +86,7 @@ class AnthropicProvider(Provider):
         self.timeout = timeout
         self._client = client
         self._owns_client = client is None
-        self.verify = verify if verify is not None else True
+        self.verify = tls_verify(verify)
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:

@@ -36,6 +36,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Provider name (default: inferred from --model, else openrouter)",
     )
     run.add_argument("--model", default=None)
+    run.add_argument(
+        "--base-url",
+        default=None,
+        metavar="URL",
+        help="Send the tested model's requests to this API base URL",
+    )
     run.add_argument("--concurrency", type=int, default=4)
     run.add_argument("--retries", type=int, default=1)
     run.add_argument("--json", dest="json_out", default=None)
@@ -88,7 +94,28 @@ def _normalize_argv(argv: Optional[list]) -> Optional[list]:
     return argv
 
 
+def _is_http_url(url: str) -> bool:
+    import httpx
+
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.host)
+
+
 async def _arun(args: argparse.Namespace) -> int:
+    options = {}
+    if args.base_url is not None:
+        if not _is_http_url(args.base_url):
+            print(
+                f"error: --base-url must be an http:// or https:// URL, "
+                f"got {args.base_url!r}",
+                file=sys.stderr,
+            )
+            return 2
+        options["base_url"] = args.base_url
+
     try:
         suite = load_suite(args.eval_file)
     except (FileNotFoundError, ValueError) as exc:
@@ -106,7 +133,7 @@ async def _arun(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        provider = provider_cls()
+        provider = provider_cls(**options)
     except ProviderError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
