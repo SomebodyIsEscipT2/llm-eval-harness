@@ -94,7 +94,7 @@ class LlmJudge(Scorer):
             return Score(False, 0.0, "judge verdict missing a numeric 'score'")
         if math.isnan(value):  # json accepts NaN, and clamping would make it 1.0
             return Score(False, 0.0, "judge verdict missing a numeric 'score'")
-        value =max(0.0, min(1.0, value))
+        value = max(0.0, min(1.0, value))
         reason = str(data.get("reason", "")).strip()
         return Score(value >= self.threshold, value, reason or None)
 
