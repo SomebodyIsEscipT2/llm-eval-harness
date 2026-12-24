@@ -23,6 +23,7 @@ from harness.providers.base import (
     Provider,
     ProviderError,
     Usage,
+    http_error,
     read_json,
     tls_verify,
 )
@@ -114,15 +115,18 @@ class OpenRouterProvider(Provider):
         latency_ms = (time.perf_counter() - started) * 1000.0
 
         if resp.status_code >= 400:
-            raise ProviderError(
-                f"OpenRouter returned {resp.status_code}: {resp.text[:300]}"
+            raise http_error(
+                resp, f"OpenRouter returned {resp.status_code}: {resp.text[:300]}"
             )
         data = read_json(resp, "OpenRouter")
 
         try:
             text = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:
-            raise ProviderError(f"Unexpected OpenRouter response shape: {data}") from exc
+            raise ProviderError(
+                f"Unexpected OpenRouter response shape: {data}",
+                status_code=resp.status_code,
+            ) from exc
 
         return Completion(
             text=text,

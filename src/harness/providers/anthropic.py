@@ -27,6 +27,7 @@ from harness.providers.base import (
     Provider,
     ProviderError,
     Usage,
+    http_error,
     read_json,
     tls_verify,
 )
@@ -132,13 +133,16 @@ class AnthropicProvider(Provider):
         latency_ms = (time.perf_counter() - started) * 1000.0
 
         if resp.status_code >= 400:
-            raise ProviderError(
-                f"Anthropic returned {resp.status_code}: {resp.text[:300]}"
+            raise http_error(
+                resp, f"Anthropic returned {resp.status_code}: {resp.text[:300]}"
             )
         data = read_json(resp, "Anthropic")
         blocks = data.get("content")
         if not isinstance(blocks, list):
-            raise ProviderError(f"Unexpected Anthropic response shape: {data}")
+            raise ProviderError(
+                f"Unexpected Anthropic response shape: {data}",
+                status_code=resp.status_code,
+            )
         text = "".join(
             b.get("text", "")
             for b in blocks

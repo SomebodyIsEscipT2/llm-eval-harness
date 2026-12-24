@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -37,7 +38,36 @@ class Completion:
 
 
 class ProviderError(RuntimeError):
-    """Raised when a provider call fails irrecoverably."""
+    """Raised when a provider call fails.
+
+    ``status_code`` is the HTTP status, or None if there was no response.
+    ``retry_after`` is how many seconds the server asked callers to wait.
+    The runner uses both to decide whether and when to try again.
+    """
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        status_code: Optional[int] = None,
+        retry_after: Optional[float] = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
+
+
+def http_error(resp: Any, message: str) -> ProviderError:
+    """The ProviderError for an HTTP error response."""
+    retry_after = None
+    if resp.status_code in (429, 503):
+        try:
+            seconds = float(resp.headers.get("Retry-After", ""))
+        except ValueError:  # missing, or the date form
+            seconds = -1.0
+        if math.isfinite(seconds) and seconds >= 0:
+            retry_after = seconds
+    return ProviderError(message, status_code=resp.status_code, retry_after=retry_after)
 
 
 def read_json(resp: Any, name: str) -> Dict[str, Any]:
@@ -50,10 +80,14 @@ def read_json(resp: Any, name: str) -> Dict[str, Any]:
     except ValueError as exc:  # not JSON, or not even text
         raise ProviderError(
             f"{name} returned {resp.status_code} with a body that isn't JSON: "
-            f"{resp.text[:300]!r}"
+            f"{resp.text[:300]!r}",
+            status_code=resp.status_code,
         ) from exc
     if not isinstance(data, dict):
-        raise ProviderError(f"Unexpected {name} response shape: {str(data)[:300]}")
+        raise ProviderError(
+            f"Unexpected {name} response shape: {str(data)[:300]}",
+            status_code=resp.status_code,
+        )
     return data
 
 

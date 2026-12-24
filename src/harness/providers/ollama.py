@@ -17,6 +17,7 @@ from harness.providers.base import (
     Provider,
     ProviderError,
     Usage,
+    http_error,
     read_json,
     tls_verify,
 )
@@ -82,8 +83,8 @@ class OllamaProvider(Provider):
         latency_ms = (time.perf_counter() - started) * 1000.0
 
         if resp.status_code >= 400:
-            raise ProviderError(
-                f"Ollama returned {resp.status_code}: {resp.text[:300]}"
+            raise http_error(
+                resp, f"Ollama returned {resp.status_code}: {resp.text[:300]}"
             )
         data = read_json(resp, "Ollama")
         text = data.get("response", "")

@@ -15,6 +15,9 @@ from harness.scorers import build as build_scorer
 from harness.scorers.base import Scorer
 from harness.scorers.llm_judge import LlmJudge
 
+# Longest server-requested wait to honour, so one reply can't stall a run.
+MAX_RETRY_AFTER = 30.0
+
 
 @dataclass
 class CaseResult:
@@ -149,8 +152,9 @@ async def _run_case(
                 break
             except ProviderError as exc:
                 result.error = str(exc)
-                if attempt < retries:
-                    await asyncio.sleep(0.4 * (2**attempt))
+                if attempt == retries or not _is_temporary(exc):
+                    break
+                await asyncio.sleep(_retry_wait(exc, attempt))
             except Exception as exc:  # a bug, not an outage: retrying won't help
                 result.error = _describe(exc)
                 break
@@ -178,6 +182,24 @@ async def _run_case(
         result.judge_usage = verdict.judge_usage
         result.error = verdict.error
         return result
+
+
+def _is_temporary(exc: ProviderError) -> bool:
+    """Whether the same request might work if sent again.
+
+    A 4xx means the request itself was refused (bad key, unknown model), so
+    repeating it can't help. The exceptions are timeout, conflict and rate
+    limit. No status means a network error.
+    """
+    status = exc.status_code
+    return status is None or status in (408, 409, 429) or not 400 <= status < 500
+
+
+def _retry_wait(exc: ProviderError, attempt: int) -> float:
+    """Seconds to wait: what the server asked for (capped), else backoff."""
+    if exc.retry_after is not None:
+        return min(exc.retry_after, MAX_RETRY_AFTER)
+    return 0.4 * (2**attempt)
 
 
 def _describe(exc: Exception) -> str:

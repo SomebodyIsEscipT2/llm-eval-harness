@@ -78,6 +78,13 @@ One bad case never loses the rest of the run. If a provider keeps failing or
 replies with something that isn't JSON, or a scorer hits an error, that case
 fails with the reason in its `error` field and the other cases still finish.
 
+`--retries` (default 1) sets how many times a failed call to the tested model is
+repeated. Only failures that may pass are retried: network errors, unreadable
+replies, and HTTP 408, 409, 429 and 5xx. Other 4xx errors, such as a wrong API
+key, fail at once. When a 429 or 503 has a `Retry-After` header in seconds, the
+harness waits that long, up to 30 seconds; otherwise it backs off from 0.4
+seconds, doubling each time. Calls to an `llm_judge` model are not retried.
+
 ### Validating eval files
 
 Check eval files before spending tokens. `validate` loads each file and builds
