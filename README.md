@@ -7,8 +7,8 @@
 **Run structured evaluations against any LLM provider — and see what changed.**
 
 `llm-eval-harness` lets you define test cases for an LLM, run them against a
-provider, and get a clear report: pass rate, cost, latency, and (soon)
-regression diffs between model versions. Static evals you can put in CI.
+provider, and get a clear report: pass rate, cost, latency, and regression
+diffs between model versions. Static evals you can put in CI.
 
 ## Why
 
@@ -67,6 +67,24 @@ cases:
     tags: [math, reasoning]
 ```
 
+Put `input` and `expected` in quotes. Unquoted numbers are turned into text
+(`expected: 4` becomes `"4"`), but YAML may rewrite them first: `1.10` becomes
+`"1.1"`. Unquoted `yes`, `no` and dates, and lists or mappings, are rejected
+with a message naming the case.
+
+### When a case goes wrong
+
+One bad case never loses the rest of the run. If a provider keeps failing or
+replies with something that isn't JSON, or a scorer hits an error, that case
+fails with the reason in its `error` field and the other cases still finish.
+
+`--retries` (default 1) sets how many times a failed call to the tested model is
+repeated. Only failures that may pass are retried: network errors, unreadable
+replies, and HTTP 408, 409, 429 and 5xx. Other 4xx errors, such as a wrong API
+key, fail at once. When a 429 or 503 has a `Retry-After` header in seconds, the
+harness waits that long, up to 30 seconds; otherwise it backs off from 0.4
+seconds, doubling each time. Calls to an `llm_judge` model are not retried.
+
 ### Validating eval files
 
 Check eval files before spending tokens. `validate` loads each file and builds
@@ -78,8 +96,9 @@ harness validate evals/*.yaml
 ```
 
 It prints `OK   <file>` for each valid file and exits 0. For an invalid file
-(bad YAML/JSON, no cases, a case missing `input`, an unknown scorer type, an
-invalid regex pattern, …) it prints `FAIL <file>: <reason>`, keeps checking the
+(bad YAML/JSON, no cases, a case missing `input`, an unquoted `yes` in
+`expected`, an unknown scorer type or judge provider, an invalid regex
+pattern, …) it prints `FAIL <file>: <reason>`, keeps checking the
 remaining files, and exits 1.
 
 ## Architecture
@@ -99,7 +118,8 @@ Design notes:
 - **Providers stay dumb.** A provider returns a completion; it never scores,
   retries, or persists. That keeps adding a backend to ~50 lines.
 - **Scorers stay pure.** Given output and expected, return pass/fail + score.
-  No network. Trivially testable.
+  No network, so trivially testable. The one exception is `llm_judge`, which
+  asks a model; the runner hands it a provider.
 - **The runner owns the hard parts.** Concurrency, retries with backoff, and
   recording usage so a run is reproducible.
 
@@ -168,8 +188,21 @@ defaults:
   scorer:
     type: llm_judge
     judge_model: openai/gpt-4o-mini
+    judge_provider: openrouter   # optional
     threshold: 0.7
 ```
+
+`judge_provider` is any name from [Providers](#providers). Without it, the
+provider is inferred from `judge_model` the same way as for `--model`: an
+`anthropic/` prefix uses Anthropic directly and anything else uses OpenRouter.
+The judge needs its own provider's API key, even when the tested model runs
+elsewhere. If that key is missing, the run stops with exit code 2 before any
+model is called.
+
+The judge sees the case's `input`, its `expected` value if there is one, and
+the answer. The JSON artifact lists the judges under `judges` and keeps their
+tokens in `judge_usage`, separate from the tested model's `usage`. The
+estimated cost covers the tested model only, not the judge.
 
 ## TLS-intercepting environments
 
@@ -182,11 +215,13 @@ HARNESS_TLS_VERIFY=/path/to/ca-bundle.pem harness evals/arithmetic.yaml
 HARNESS_TLS_VERIFY=0 harness evals/arithmetic.yaml   # trusted local proxy only
 ```
 
+It applies to every provider. `0`, `false`, `no` and `off` disable verification.
+
 ## Regression diff
 
 Run a suite twice — before and after a model or prompt change — then diff the
-two artifacts. The command exits non-zero when anything regressed, so it
-drops straight into CI.
+two artifacts. The command exits non-zero when anything regressed or couldn't
+be compared, so it drops straight into CI.
 
 ```bash
 harness run evals/arithmetic.yaml --model openai/gpt-4o-mini --json runs/base.json
@@ -199,7 +234,7 @@ harness diff runs/base.json runs/cand.json
 verdict    REGRESSION
 baseline   openai/gpt-4o-mini  (100.0%)
 candidate  openai/gpt-4o       (66.7%)
-regressed  1   fixed  0   still pass  2   still fail  0
+regressed  1   fixed  0   still pass  2   still fail  0   errored  0
 
 REGRESSED (passed before, fails now)
   #1   7*6?
@@ -207,17 +242,33 @@ REGRESSED (passed before, fails now)
 ```
 
 Each case is classified as `regressed`, `fixed`, `still_pass`, `still_fail`,
-`added`, or `removed`. If a case's input text changed between runs the diff
+`errored`, `added`, or `removed`. A case present in both runs is `errored` when
+either run recorded an `error` for it, such as a provider outage or a rate
+limit. That says nothing about the model, so it never counts as a regression or
+a fix; the diff lists it with its error. If a case's input text changed between runs the diff
 flags it (⚠), so a mis-aligned comparison is visible rather than silent.
 Use `--show-all` to include unchanged cases and `--json out.json` to write a
 machine-readable diff.
 
+| Verdict | When | Exit code |
+| --- | --- | --- |
+| `REGRESSION` | At least one case regressed | 1 |
+| `INCONCLUSIVE` | Nothing regressed, but at least one case errored | 2 |
+| `IMPROVED` | At least one case was fixed, none regressed or errored | 0 |
+| `UNCHANGED` | Anything else | 0 |
+
+`--no-fail-on-regression` makes all four exit 0. An artifact that is missing or
+unreadable always exits 2.
+
 ### CI gate
 
+`harness run` exits 1 when any case fails, which would stop the job before the
+diff. Allow that exit code, so only the comparison decides:
+
 ```yaml
-- run: harness run evals/arithmetic.yaml --json runs/base.json
-- run: harness run evals/arithmetic.yaml --model "$NEW_MODEL" --json runs/cand.json
-- run: harness diff runs/base.json runs/cand.json   # fails on regression
+- run: harness run evals/arithmetic.yaml --json runs/base.json || [ $? -eq 1 ]
+- run: harness run evals/arithmetic.yaml --model "$NEW_MODEL" --json runs/cand.json || [ $? -eq 1 ]
+- run: harness diff runs/base.json runs/cand.json   # fails on a regression or errors
 ```
 
 ## Providers
@@ -243,6 +294,20 @@ harness run evals/arithmetic.yaml --model anthropic/claude-sonnet-5-5
 harness run evals/arithmetic.yaml --provider ollama --model llama3.1
 harness run evals/arithmetic.yaml --provider openai_compat --model gpt-4o-mini
 ```
+
+`--base-url` sends the tested model's requests to another server. It works with
+every provider and replaces the default base URL, including any `/v1`:
+
+```bash
+harness run evals/arithmetic.yaml --provider openai_compat \
+  --base-url http://localhost:8000/v1 --model my-model
+harness run evals/arithmetic.yaml --provider ollama \
+  --base-url http://192.168.1.20:11434 --model llama3.1
+```
+
+The provider's API key is sent to that server, so only use one you trust.
+`openai_compat` always needs `OPENAI_API_KEY`; if your server doesn't check
+keys, set it to any value. An `llm_judge` keeps its own provider's default URL.
 
 ## Cost estimation
 

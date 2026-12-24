@@ -11,6 +11,7 @@ from typing import Optional
 
 from harness.diff import compare, format_diff, load_artifact
 from harness.eval_file import load_suite
+from harness.providers import resolve_provider
 from harness.report import report
 from harness.runner import run_suite
 from harness.version import __version__
@@ -35,6 +36,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Provider name (default: inferred from --model, else openrouter)",
     )
     run.add_argument("--model", default=None)
+    run.add_argument(
+        "--base-url",
+        default=None,
+        metavar="URL",
+        help="Send the tested model's requests to this API base URL",
+    )
     run.add_argument("--concurrency", type=int, default=4)
     run.add_argument("--retries", type=int, default=1)
     run.add_argument("--json", dest="json_out", default=None)
@@ -52,12 +59,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="fail_on_regression",
         action="store_true",
         default=True,
-        help="Exit non-zero when a regression is found (default)",
+        help="Exit 1 on a regression, 2 if errored cases leave it unclear (default)",
     )
     diff.add_argument(
         "--no-fail-on-regression",
         dest="fail_on_regression",
         action="store_false",
+        help="Exit 0 whatever the comparison shows",
     )
 
     # --- validate ---
@@ -86,20 +94,28 @@ def _normalize_argv(argv: Optional[list]) -> Optional[list]:
     return argv
 
 
-def resolve_provider(provider: Optional[str], model: Optional[str]) -> str:
-    """Pick the provider: explicit ``--provider`` wins, else infer from model.
+def _is_http_url(url: str) -> bool:
+    import httpx
 
-    ``anthropic/<id>`` routes to the direct Anthropic provider; everything
-    else defaults to OpenRouter.
-    """
-    if provider:
-        return provider
-    if model and model.startswith("anthropic/"):
-        return "anthropic"
-    return "openrouter"
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.host)
 
 
 async def _arun(args: argparse.Namespace) -> int:
+    options = {}
+    if args.base_url is not None:
+        if not _is_http_url(args.base_url):
+            print(
+                f"error: --base-url must be an http:// or https:// URL, "
+                f"got {args.base_url!r}",
+                file=sys.stderr,
+            )
+            return 2
+        options["base_url"] = args.base_url
+
     try:
         suite = load_suite(args.eval_file)
     except (FileNotFoundError, ValueError) as exc:
@@ -117,7 +133,7 @@ async def _arun(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        provider = provider_cls()
+        provider = provider_cls(**options)
     except ProviderError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -138,6 +154,9 @@ async def _arun(args: argparse.Namespace) -> int:
             retries=args.retries,
             prices=prices,
         )
+    except ProviderError as exc:  # a judge that can't start; no model was called
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     finally:
         await provider.aclose()
 
@@ -169,9 +188,11 @@ def _run_diff(args: argparse.Namespace) -> int:
         out_path.write_text(json.dumps(result.to_dict(), indent=2), encoding="utf-8")
         print(f"\ndiff written to {args.json_out}")
 
-    if result.regressed and args.fail_on_regression:
+    if not args.fail_on_regression:
+        return 0
+    if result.regressed:
         return 1
-    return 0
+    return 2 if result.errored else 0
 
 
 def _validate_file(path: str) -> Optional[str]:

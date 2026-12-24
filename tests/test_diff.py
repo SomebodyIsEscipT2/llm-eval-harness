@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from harness.cli import main
 from harness.diff import compare, format_diff, load_artifact
 
 
@@ -139,3 +140,78 @@ def test_load_artifact_roundtrip(tmp_path):
     p.write_text(json.dumps(art))
     loaded = load_artifact(p)
     assert loaded["model"] == "m"
+
+
+def _errored(i, inp, message="provider returned 503: down"):
+    return {**_case(i, inp, False, "provider error"), "output": None, "error": message}
+
+
+@pytest.mark.parametrize(
+    "base, cand",
+    [
+        (_case(0, "a", True), _errored(0, "a")),  # would look regressed
+        (_errored(0, "a"), _case(0, "a", True)),  # would look fixed
+        (_case(0, "a", False), _errored(0, "a")),  # would look still_fail
+        (_errored(0, "a"), _case(0, "a", False)),
+        (_errored(0, "a"), _errored(0, "a")),
+    ],
+)
+def test_error_on_either_side_is_errored(base, cand):
+    result = compare(_artifact("m-a", "s", [base], 0.0), _artifact("m-b", "s", [cand], 0.0))
+    assert [c.status for c in result.cases] == ["errored"]
+    assert result.verdict == "INCONCLUSIVE"
+    d = result.to_dict()
+    assert d["counts"] == {
+        "regressed": 0, "fixed": 0, "still_pass": 0, "still_fail": 0, "errored": 1,
+    }
+    assert d["cases"][0]["baseline_error"] == base["error"]
+    assert d["cases"][0]["candidate_error"] == cand["error"]
+
+
+def test_errored_cases_are_listed_with_the_side_and_the_error():
+    base = _artifact("m-a", "s", [_case(0, "first", True), _errored(1, "second", "base 429")], 0.5)
+    cand = _artifact("m-b", "s", [_errored(0, "first", "cand\n503"), _case(1, "second", True)], 0.5)
+    text = format_diff(compare(base, cand))
+    assert "verdict    INCONCLUSIVE" in text
+    assert "errored  2" in text
+    assert "#0   first\n        ↳ candidate: cand 503" in text
+    assert "#1   second\n        ↳ baseline: base 429" in text
+
+
+def test_inconclusive_beats_improved_and_regression_beats_inconclusive():
+    base = [_case(0, "a", False), _case(1, "b", True), _case(2, "c", True)]
+    fixed_and_errored = [_case(0, "a", True), _errored(1, "b"), _case(2, "c", True)]
+    regressed_too = [_case(0, "a", True), _errored(1, "b"), _case(2, "c", False)]
+    b = _artifact("m-a", "s", base, 0.7)
+    assert compare(b, _artifact("m-b", "s", fixed_and_errored, 0.7)).verdict == "INCONCLUSIVE"
+    assert compare(b, _artifact("m-b", "s", regressed_too, 0.3)).verdict == "REGRESSION"
+
+
+@pytest.mark.parametrize(
+    "candidate, exit_code",
+    [
+        ([_case(0, "a", True), _case(1, "b", True)], 0),
+        ([_case(0, "a", True), _errored(1, "b")], 2),
+        ([_case(0, "a", False), _errored(1, "b")], 1),
+    ],
+)
+def test_diff_exit_codes(tmp_path, capsys, candidate, exit_code):
+    base, cand = tmp_path / "base.json", tmp_path / "cand.json"
+    base.write_text(
+        json.dumps(_artifact("m-a", "s", [_case(0, "a", True), _case(1, "b", True)], 1.0))
+    )
+    cand.write_text(json.dumps(_artifact("m-b", "s", candidate, 0.5)))
+    assert main(["diff", str(base), str(cand)]) == exit_code
+    assert main(["diff", str(base), str(cand), "--no-fail-on-regression"]) == 0
+
+
+def test_artifacts_written_before_error_existed_still_load(tmp_path):
+    cases = [_case(0, "a", True), _case(1, "b", False)]
+    for c in cases:
+        del c["error"]
+    p = tmp_path / "old.json"
+    p.write_text(json.dumps(_artifact("m", "s", cases, 0.5)))
+    old = load_artifact(p)
+    result = compare(old, old)
+    assert [c.status for c in result.cases] == ["still_pass", "still_fail"]
+    assert result.verdict == "UNCHANGED"

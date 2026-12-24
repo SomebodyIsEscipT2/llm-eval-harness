@@ -18,7 +18,15 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage
+from harness.providers.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    Usage,
+    http_error,
+    read_json,
+    tls_verify,
+)
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-4o-mini"
@@ -54,18 +62,7 @@ class OpenRouterProvider(Provider):
         self.model = model
         self.timeout = timeout
         self.app_name = app_name
-        # TLS verification: explicit value wins; otherwise honour
-        # HARNESS_TLS_VERIFY (e.g. behind a TLS-intercepting egress proxy).
-        if verify is not None:
-            self.verify = verify
-        else:
-            env = os.environ.get("HARNESS_TLS_VERIFY")
-            if env is None:
-                self.verify = True
-            elif env.strip().lower() in ("0", "false", "no", "off"):
-                self.verify = False
-            else:
-                self.verify = env  # path to a CA bundle
+        self.verify = tls_verify(verify)
         self._client = client
         self._owns_client = client is None
 
@@ -118,15 +115,18 @@ class OpenRouterProvider(Provider):
         latency_ms = (time.perf_counter() - started) * 1000.0
 
         if resp.status_code >= 400:
-            raise ProviderError(
-                f"OpenRouter returned {resp.status_code}: {resp.text[:300]}"
+            raise http_error(
+                resp, f"OpenRouter returned {resp.status_code}: {resp.text[:300]}"
             )
-        data = resp.json()
+        data = read_json(resp, "OpenRouter")
 
         try:
             text = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:
-            raise ProviderError(f"Unexpected OpenRouter response shape: {data}") from exc
+            raise ProviderError(
+                f"Unexpected OpenRouter response shape: {data}",
+                status_code=resp.status_code,
+            ) from exc
 
         return Completion(
             text=text,

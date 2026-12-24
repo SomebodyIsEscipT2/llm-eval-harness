@@ -14,7 +14,15 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage
+from harness.providers.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    Usage,
+    http_error,
+    read_json,
+    tls_verify,
+)
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
@@ -45,7 +53,7 @@ class OpenAICompatProvider(Provider):
         self.timeout = timeout
         self._client = client
         self._owns_client = client is None
-        self.verify = verify if verify is not None else True
+        self.verify = tls_verify(verify)
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -93,12 +101,14 @@ class OpenAICompatProvider(Provider):
         latency_ms = (time.perf_counter() - started) * 1000.0
 
         if resp.status_code >= 400:
-            raise ProviderError(f"returned {resp.status_code}: {resp.text[:300]}")
-        data = resp.json()
+            raise http_error(resp, f"returned {resp.status_code}: {resp.text[:300]}")
+        data = read_json(resp, "OpenAI-compatible endpoint")
         try:
             text = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:
-            raise ProviderError(f"unexpected response shape: {data}") from exc
+            raise ProviderError(
+                f"unexpected response shape: {data}", status_code=resp.status_code
+            ) from exc
 
         u = data.get("usage") or {}
         return Completion(

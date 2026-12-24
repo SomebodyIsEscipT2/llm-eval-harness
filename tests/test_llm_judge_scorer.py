@@ -69,6 +69,13 @@ async def test_judge_missing_score_field():
     assert "score" in (result.detail or "")
 
 
+async def test_judge_nan_score_is_not_a_pass():
+    judge = LlmJudge(ScriptedProvider('{"score": NaN, "reason": "?"}'))
+    result = await judge.ascore("x", None, prompt="q")
+    assert not result.passed
+    assert result.score == 0.0
+
+
 async def test_judge_provider_error_is_caught():
     provider = ScriptedProvider(ProviderError("upstream down"))
     judge = LlmJudge(provider)

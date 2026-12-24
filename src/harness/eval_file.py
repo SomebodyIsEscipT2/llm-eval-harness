@@ -39,6 +39,25 @@ def _load_raw(path: Path) -> Dict[str, Any]:
     return json.loads(text)
 
 
+def _as_text(value: Any, where: str) -> str:
+    """Text as written, or a number as a string; anything else is a mistake.
+
+    YAML quietly turns unquoted ``yes`` into True and ``2026-01-15`` into a
+    date. The original text is gone by then, so ask for quotes, don't guess.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    if value is None:
+        found = "it is empty"
+    else:
+        kinds = {bool: "a boolean", list: "a list", dict: "a mapping"}
+        kind = kinds.get(type(value), f"a {type(value).__name__}")
+        found = f"it was read as {kind} ({value!r})"
+    raise ValueError(f'{where} must be text, but {found}. Put the text in quotes, like "yes"')
+
+
 def load_suite(path: str | Path) -> EvalSuite:
     """Load a suite from a JSON or YAML file."""
     p = Path(path)
@@ -54,10 +73,13 @@ def load_suite(path: str | Path) -> EvalSuite:
     for i, raw in enumerate(data.get("cases", [])):
         if "input" not in raw:
             raise ValueError(f"Case #{i} in {p} is missing 'input'")
+        expected = raw.get("expected", defaults.get("expected"))
+        if expected is not None:
+            expected = _as_text(expected, f"Case #{i} in {p}: 'expected'")
         cases.append(
             Case(
-                input=raw["input"],
-                expected=raw.get("expected", defaults.get("expected")),
+                input=_as_text(raw["input"], f"Case #{i} in {p}: 'input'"),
+                expected=expected,
                 system=raw.get("system", defaults.get("system")),
                 scorer=raw.get("scorer", defaults.get("scorer", "exact")),
                 tags=list(raw.get("tags", []) or []),

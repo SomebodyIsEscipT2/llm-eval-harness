@@ -29,6 +29,11 @@ def summary_table(result: RunResult) -> str:
     )
     if result.total_cost_usd is not None:
         lines.append(f"cost       ${result.total_cost_usd:.4f} (estimated)")
+    if result.judges:
+        models = ", ".join(j["model"] for j in result.judges)
+        lines.append(
+            f"judge      {models}, {result.total_judge_usage.total_tokens} tokens"
+        )
     return "\n".join(lines)
 
 

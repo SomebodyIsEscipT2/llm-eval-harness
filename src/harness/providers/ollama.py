@@ -12,7 +12,15 @@ from typing import Any, Dict, Optional
 import httpx
 
 from harness.providers import register
-from harness.providers.base import Completion, Provider, ProviderError, Usage
+from harness.providers.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    Usage,
+    http_error,
+    read_json,
+    tls_verify,
+)
 
 DEFAULT_BASE_URL = "http://localhost:11434"
 DEFAULT_MODEL = "llama3.1"
@@ -36,7 +44,7 @@ class OllamaProvider(Provider):
         self.timeout = timeout
         self._client = client
         self._owns_client = client is None
-        self.verify = verify if verify is not None else True
+        self.verify = tls_verify(verify)
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -75,10 +83,10 @@ class OllamaProvider(Provider):
         latency_ms = (time.perf_counter() - started) * 1000.0
 
         if resp.status_code >= 400:
-            raise ProviderError(
-                f"Ollama returned {resp.status_code}: {resp.text[:300]}"
+            raise http_error(
+                resp, f"Ollama returned {resp.status_code}: {resp.text[:300]}"
             )
-        data = resp.json()
+        data = read_json(resp, "Ollama")
         text = data.get("response", "")
         prompt_tokens = int(data.get("prompt_eval_count", 0) or 0)
         completion_tokens = int(data.get("eval_count", 0) or 0)

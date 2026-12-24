@@ -15,11 +15,13 @@ Two rules keep this honest:
 
 from __future__ import annotations
 
-import asyncio
 import json
-from typing import Any, List, Optional
+import math
+from dataclasses import replace
+from typing import Any, Optional
 
-from harness.providers.base import Provider, ProviderError
+from harness.providers import available, resolve_provider
+from harness.providers.base import Provider, ProviderError, Usage
 from harness.scorers.base import Score, Scorer
 from harness.scorers.json_schema import extract_json
 
@@ -42,8 +44,11 @@ Respond with ONLY this JSON and nothing else:
 class LlmJudge(Scorer):
     """Grade an output with a model, using a fixed rubric.
 
-    The scorer is constructed with the provider and judge model to use; the
-    case's own prompt is passed through at score time via ``kwargs['prompt']``.
+    ``judge_provider`` names the judge's backend; without it the name is
+    inferred from ``model``. Only the name is checked here, so eval files can
+    be validated offline. The runner creates the provider and sets
+    ``self.provider``. The case's own prompt is passed at score time via
+    ``kwargs['prompt']``.
     """
 
     name = "llm_judge"
@@ -54,7 +59,14 @@ class LlmJudge(Scorer):
         *,
         model: str = "openai/gpt-4o-mini",
         threshold: float = 0.7,
+        judge_provider: Optional[str] = None,
     ) -> None:
+        self.provider_name = resolve_provider(judge_provider, model)
+        if provider is None and self.provider_name not in available():
+            raise ProviderError(
+                f"llm_judge: Unknown provider {self.provider_name!r}. "
+                f"Available: {sorted(available())}"
+            )
         self.provider = provider
         self.model = model
         self.threshold = threshold
@@ -79,6 +91,8 @@ class LlmJudge(Scorer):
         try:
             value = float(data["score"])
         except (KeyError, TypeError, ValueError):
+            return Score(False, 0.0, "judge verdict missing a numeric 'score'")
+        if math.isnan(value):  # json accepts NaN, and clamping would make it 1.0
             return Score(False, 0.0, "judge verdict missing a numeric 'score'")
         value = max(0.0, min(1.0, value))
         reason = str(data.get("reason", "")).strip()
@@ -105,5 +119,10 @@ class LlmJudge(Scorer):
                 judge_prompt, model=self.model, temperature=0.0
             )
         except ProviderError as exc:
-            return Score(False, 0.0, f"judge call failed: {exc}")
-        return self._parse_verdict(completion.text)
+            reason = f"judge call failed: {exc}"
+            return Score(False, 0.0, reason, self.model, Usage(), error=reason)
+        return replace(
+            self._parse_verdict(completion.text),
+            judge_model=self.model,
+            judge_usage=completion.usage,
+        )
