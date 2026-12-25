@@ -11,8 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-latest (26.04) has no Python 3.9 build
-        os: [ubuntu-24.04, macos-latest]
+        os: [ubuntu-24.04]
         python-version: ["3.9", "3.11", "3.12", "3.13"]
+        include:
+          # One macOS job: runners are scarce, and jobs that never get one fail
+          - os: macos-latest
+            python-version: "3.13"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
