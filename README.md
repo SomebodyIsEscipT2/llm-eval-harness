@@ -27,22 +27,36 @@ export OPENROUTER_API_KEY=sk-or-...
 harness evals/arithmetic.yaml --model openrouter/openai/gpt-4o-mini
 ```
 
-Example output:
+Example output (illustrative numbers):
 
 ```
 suite      arithmetic-basics
 provider   openrouter
 model      openrouter/openai/gpt-4o-mini
 pass rate  5/5 (100.0%)
-latency    412 ms avg
+latency    412 ms avg, 401 ms p50, 466 ms p95
 tokens     186 total (95 prompt / 91 completion)
+cost       $0.0001 (estimated)
 
-  #  STATUS   SCORE       MS  INPUT
------------------------------------------------
-  0  PASS      1.00      380  What is 2 + 2? Reply with just the number.
-  1  PASS      1.00      401  What is 7 * 6? Reply with just the number.
-  ...
+by tag
+  easy       3/3 (100.0%)
+  math       5/5 (100.0%)
+  medium     1/1 (100.0%)
+  reasoning  1/1 (100.0%)
+
+  #  STATUS  SCORE       MS  INPUT
+----------------------------------
+  0  PASS     1.00      380  What is 2 + 2? Reply with just the number.
+  1  PASS     1.00      401  What is 7 * 6? Reply with just the number.
+  2  PASS     1.00      395  What is 15 - 9? Reply with just the number.
+  3  PASS     1.00      402  What is 100 / 4? Reply with just the number.
+  4  PASS     1.00      482  Is 17 a prime number? Reply yes or no.
 ```
+
+A case counts under each of its tags, and cases without one are listed as
+`(untagged)`. If no case has tags, that section is left out. The latency
+figures cover only cases where the model answered, and p50 and p95 interpolate
+between cases, so with few cases p95 is close to the slowest one.
 
 Write a JSON artifact for later comparison:
 
@@ -62,6 +76,8 @@ made:
 | `eval_file` | The eval file's `name` and the `sha256` of its bytes |
 | `settings` | The `concurrency` and `retries` used |
 | `model` | The model you asked for |
+| `summary.by_tag` | `total`, `passed` and `pass_rate` for each tag; empty if no case has tags |
+| `summary.avg_latency_ms`, `latency_p50_ms`, `latency_p95_ms` | Latency of the cases the model answered; `null` if it answered none |
 | `cases[].response_model` | The model name in the provider's reply, often a dated version; `null` if the call failed |
 
 The harness never records environment variables. It replaces your API keys with
@@ -124,11 +140,11 @@ remaining files, and exits 1.
 
 ```
 src/harness/
-  providers/     one interface, many backends (openrouter · openai_compat · ollama)
+  providers/     one interface, many backends (openrouter · openai_compat · ollama · anthropic)
   scorers/       exact · contains · regex · json_schema · llm_judge
   eval_file.py   YAML/JSON suite loading
   runner.py      async execution, retries, token/latency capture
-  report.py      summary + per-case tables
+  report.py      summary, per-tag and per-case tables
   cli.py         the `harness` command
 ```
 

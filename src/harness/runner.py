@@ -27,6 +27,19 @@ SCHEMA_VERSION = 1
 # them; removing those from messages would only garble the text.
 MIN_SECRET_LENGTH = 8
 
+UNTAGGED = "(untagged)"
+
+
+def _percentile(values: List[float], percent: float) -> Optional[float]:
+    """Percentile with linear interpolation, or None if there are no values."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * percent / 100
+    low = int(position)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
 
 @dataclass
 class CaseResult:
@@ -88,10 +101,45 @@ class RunResult:
         return total
 
     @property
-    def avg_latency_ms(self) -> float:
-        if not self.cases:
-            return 0.0
-        return sum(c.latency_ms for c in self.cases) / len(self.cases)
+    def _latencies(self) -> List[float]:
+        """Latency of each case the model answered. The others have none."""
+        return [c.latency_ms for c in self.cases if c.output is not None]
+
+    @property
+    def avg_latency_ms(self) -> Optional[float]:
+        """Average latency, or None if the model answered no case."""
+        latencies = self._latencies
+        return sum(latencies) / len(latencies) if latencies else None
+
+    @property
+    def latency_p50_ms(self) -> Optional[float]:
+        return _percentile(self._latencies, 50)
+
+    @property
+    def latency_p95_ms(self) -> Optional[float]:
+        return _percentile(self._latencies, 95)
+
+    @property
+    def by_tag(self) -> Dict[str, Dict[str, Any]]:
+        """Results per tag, sorted by name; empty if no case has a tag.
+
+        A case counts once under each of its tags.
+        """
+        if not any(c.tags for c in self.cases):
+            return {}
+        groups: Dict[str, List[bool]] = {}
+        for c in self.cases:
+            # YAML tags may be numbers, so compare and sort them as text
+            for tag in {str(t) for t in c.tags} or {UNTAGGED}:
+                groups.setdefault(tag, []).append(c.passed)
+        return {
+            tag: {
+                "total": len(verdicts),
+                "passed": sum(verdicts),
+                "pass_rate": sum(verdicts) / len(verdicts),
+            }
+            for tag, verdicts in sorted(groups.items())
+        }
 
     @property
     def total_cost_usd(self) -> Optional[float]:
@@ -117,7 +165,10 @@ class RunResult:
                 "passed": self.passed,
                 "failed": self.total - self.passed,
                 "pass_rate": self.pass_rate,
+                "by_tag": self.by_tag,
                 "avg_latency_ms": self.avg_latency_ms,
+                "latency_p50_ms": self.latency_p50_ms,
+                "latency_p95_ms": self.latency_p95_ms,
                 "usage": asdict(self.total_usage),
                 "judge_usage": asdict(self.total_judge_usage),
                 "total_cost_usd": self.total_cost_usd,
