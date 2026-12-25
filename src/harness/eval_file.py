@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,10 +29,12 @@ class EvalSuite:
     cases: List[Case]
     description: str = ""
     defaults: Dict[str, Any] = field(default_factory=dict)
+    file_name: Optional[str] = None  # None for a suite not loaded from a file
+    file_sha256: Optional[str] = None
 
 
-def _load_raw(path: Path) -> Dict[str, Any]:
-    text = path.read_text(encoding="utf-8")
+def _parse(path: Path, raw: bytes) -> Dict[str, Any]:
+    text = raw.decode("utf-8")
     if path.suffix.lower() in (".yaml", ".yml"):
         import yaml
 
@@ -63,7 +66,8 @@ def load_suite(path: str | Path) -> EvalSuite:
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Eval file not found: {p}")
-    data = _load_raw(p)
+    raw_bytes = p.read_bytes()
+    data = _parse(p, raw_bytes)
 
     defaults = data.get("defaults", {}) or {}
     name = data.get("name") or p.stem
@@ -88,4 +92,11 @@ def load_suite(path: str | Path) -> EvalSuite:
         )
     if not cases:
         raise ValueError(f"No cases found in {p}")
-    return EvalSuite(name=name, cases=cases, description=description, defaults=defaults)
+    return EvalSuite(
+        name=name,
+        cases=cases,
+        description=description,
+        defaults=defaults,
+        file_name=p.name,
+        file_sha256=hashlib.sha256(raw_bytes).hexdigest(),
+    )

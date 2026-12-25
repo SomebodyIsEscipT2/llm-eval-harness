@@ -17,7 +17,8 @@ the input text) and classifies each as:
 Matching by index is deliberate: both runs come from the same eval file
 in the order cases were declared, so index is stable across runs. We also
 compare the input text and warn if the case at that index changed, so a
-mis-aligned diff is visible rather than silently wrong.
+mis-aligned diff is visible rather than silently wrong. If the artifacts
+record different eval file hashes, the diff warns about that too.
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ class DiffResult:
     cases: List[CaseDiff] = field(default_factory=list)
     baseline_summary: Dict[str, Any] = field(default_factory=dict)
     candidate_summary: Dict[str, Any] = field(default_factory=dict)
+    eval_file_changed: bool = False
 
     @property
     def regressed(self) -> List[CaseDiff]:
@@ -88,6 +90,7 @@ class DiffResult:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "verdict": self.verdict,
+            "eval_file_changed": self.eval_file_changed,
             "baseline": {
                 "model": self.baseline_model,
                 "suite": self.baseline_suite,
@@ -117,6 +120,11 @@ def load_artifact(path: str | Path) -> Dict[str, Any]:
     if "cases" not in data or "summary" not in data:
         raise ValueError(f"{p} is not a harness run artifact (missing keys)")
     return data
+
+
+def _eval_file_hash(artifact: Dict[str, Any]) -> Optional[str]:
+    """The recorded hash, or None (older artifact, or no eval file)."""
+    return (artifact.get("eval_file") or {}).get("sha256")
 
 
 def compare(baseline: Dict[str, Any], candidate: Dict[str, Any]) -> DiffResult:
@@ -162,6 +170,7 @@ def compare(baseline: Dict[str, Any], candidate: Dict[str, Any]) -> DiffResult:
             )
         )
 
+    b_hash, c_hash = _eval_file_hash(baseline), _eval_file_hash(candidate)
     return DiffResult(
         baseline_model=baseline.get("model", "?"),
         candidate_model=candidate.get("model", "?"),
@@ -170,6 +179,7 @@ def compare(baseline: Dict[str, Any], candidate: Dict[str, Any]) -> DiffResult:
         cases=diffs,
         baseline_summary=baseline.get("summary", {}),
         candidate_summary=candidate.get("summary", {}),
+        eval_file_changed=bool(b_hash and c_hash and b_hash != c_hash),
     )
 
 
@@ -231,6 +241,12 @@ def format_diff(result: DiffResult, *, show_all: bool = False) -> str:
         block("STILL FAILING", result.still_fail)
         block("STILL PASSING", result.still_pass)
 
+    if result.eval_file_changed:
+        lines.append("")
+        lines.append(
+            "⚠ the eval file changed between runs; differences may come from "
+            "the eval, not the model."
+        )
     misaligned = [c for c in result.cases if c.input_changed]
     if misaligned:
         lines.append("")

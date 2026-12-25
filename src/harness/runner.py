@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional, Union
 
 from harness.eval_file import Case, EvalSuite
@@ -14,9 +15,17 @@ from harness.providers.base import Provider, ProviderError, Usage
 from harness.scorers import build as build_scorer
 from harness.scorers.base import Scorer
 from harness.scorers.llm_judge import LlmJudge
+from harness.version import __version__
 
 # Longest server-requested wait to honour, so one reply can't stall a run.
 MAX_RETRY_AFTER = 30.0
+
+# Raise this when an existing artifact field changes meaning or goes away.
+SCHEMA_VERSION = 1
+
+# Shorter keys are placeholders ("none", "x") for servers that don't check
+# them; removing those from messages would only garble the text.
+MIN_SECRET_LENGTH = 8
 
 
 @dataclass
@@ -35,6 +44,7 @@ class CaseResult:
     cost_usd: Optional[float] = None
     judge_model: Optional[str] = None
     judge_usage: Optional[Usage] = None
+    response_model: Optional[str] = None  # as named in the provider's reply
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -48,6 +58,8 @@ class RunResult:
     started_at: float
     cases: List[CaseResult]
     judges: List[Dict[str, str]] = field(default_factory=list)
+    eval_file: Optional[Dict[str, str]] = None  # name and sha256
+    settings: Dict[str, int] = field(default_factory=dict)
 
     @property
     def total(self) -> int:
@@ -91,8 +103,12 @@ class RunResult:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "schema_version": SCHEMA_VERSION,
+            "harness_version": __version__,
             "suite": self.suite,
-            "model": self.model,
+            "eval_file": self.eval_file,
+            "settings": self.settings,
+            "model": _without_directory(self.model),
             "provider": self.provider,
             "started_at": self.started_at,
             "judges": self.judges,
@@ -164,6 +180,7 @@ async def _run_case(
 
         result.error = None  # an earlier attempt may have failed
         result.output = completion.text
+        result.response_model = _without_directory(completion.model)
         result.latency_ms = completion.latency_ms
         result.usage = completion.usage
         try:
@@ -200,6 +217,31 @@ def _retry_wait(exc: ProviderError, attempt: int) -> float:
     if exc.retry_after is not None:
         return min(exc.retry_after, MAX_RETRY_AFTER)
     return 0.4 * (2**attempt)
+
+
+def _without_directory(model: Any) -> Any:
+    """Local servers may name a model by its absolute path; keep the last part."""
+    if isinstance(model, str):
+        for path in (PurePosixPath(model), PureWindowsPath(model)):
+            if path.is_absolute():
+                return path.name
+    return model
+
+
+def _redact(result: CaseResult, providers: List[Provider]) -> None:
+    """Remove API keys from a case's messages.
+
+    Error text comes from servers and HTTP libraries, and some of them quote
+    the key they were sent.
+    """
+    for provider in providers:
+        key = str(getattr(provider, "api_key", None) or "").strip()
+        if len(key) < MIN_SECRET_LENGTH:
+            continue
+        if result.error:
+            result.error = result.error.replace(key, "[redacted]")
+        if result.detail:
+            result.detail = result.detail.replace(key, "[redacted]")
 
 
 def _describe(exc: Exception) -> str:
@@ -242,7 +284,8 @@ async def run_suite(
     before any model is called.
     """
     started = time.time()
-    sem = asyncio.Semaphore(max(1, concurrency))
+    concurrency = max(1, concurrency)
+    sem = asyncio.Semaphore(concurrency)
     scorers = [_build_scorer(c.scorer) for c in suite.cases]
     judges = [s for s in scorers if isinstance(s, LlmJudge)]
     judge_providers: Dict[str, Provider] = {}
@@ -260,6 +303,11 @@ async def run_suite(
     finally:
         for judge_provider in judge_providers.values():
             await judge_provider.aclose()
+    for result in results:
+        _redact(result, [provider, *judge_providers.values()])
+    eval_file = None
+    if suite.file_name and suite.file_sha256:
+        eval_file = {"name": suite.file_name, "sha256": suite.file_sha256}
     used = sorted({(j.model, j.provider_name) for j in judges})
     return RunResult(
         suite=suite.name,
@@ -268,4 +316,6 @@ async def run_suite(
         started_at=started,
         cases=list(results),
         judges=[{"model": m, "provider": p} for m, p in used],
+        eval_file=eval_file,
+        settings={"concurrency": concurrency, "retries": retries},
     )

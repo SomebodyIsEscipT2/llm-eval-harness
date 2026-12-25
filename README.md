@@ -50,6 +50,25 @@ Write a JSON artifact for later comparison:
 harness evals/arithmetic.yaml --json runs/baseline.json
 ```
 
+### What the artifact records
+
+Besides the `summary` and each case's result, the artifact says how the run was
+made:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Version of the artifact format, currently `1` |
+| `harness_version` | The harness version that wrote it |
+| `eval_file` | The eval file's `name` and the `sha256` of its bytes |
+| `settings` | The `concurrency` and `retries` used |
+| `model` | The model you asked for |
+| `cases[].response_model` | The model name in the provider's reply, often a dated version; `null` if the call failed |
+
+The harness never records environment variables. It replaces your API keys with
+`[redacted]` if an error message quotes them, and keeps only the file name of
+the eval file and of a model named by an absolute path. Prompts and model
+outputs are saved as they are.
+
 ## Defining an eval
 
 YAML or JSON. Each case has an input, an optional expected value, and a scorer.
@@ -247,6 +266,9 @@ either run recorded an `error` for it, such as a provider outage or a rate
 limit. That says nothing about the model, so it never counts as a regression or
 a fix; the diff lists it with its error. If a case's input text changed between runs the diff
 flags it (⚠), so a mis-aligned comparison is visible rather than silent.
+It also warns when the two artifacts record different `eval_file` hashes, which
+catches changes to an expected value or a scorer. The warning doesn't change the
+exit code, and artifacts from versions that didn't record a hash get none.
 Use `--show-all` to include unchanged cases and `--json out.json` to write a
 machine-readable diff.
 
