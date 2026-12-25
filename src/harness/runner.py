@@ -235,7 +235,9 @@ async def _run_case(
         result.latency_ms = completion.latency_ms
         result.usage = completion.usage
         try:
-            result.cost_usd = estimate(completion.model, completion.usage, prices)
+            result.cost_usd = estimate(
+                completion.model, completion.usage, prices, provider=provider.name
+            )
             verdict = await scorer.ascore(
                 completion.text, case.expected, **{**case.kwargs, "prompt": case.input}
             )

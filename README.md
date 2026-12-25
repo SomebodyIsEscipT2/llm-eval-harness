@@ -351,7 +351,23 @@ keys, set it to any value. An `llm_judge` keeps its own provider's default URL.
 
 Every case records estimated cost when the model is in the price table
 (`harness/pricing.py`, USD per 1M tokens). An unpriced model yields **no**
-cost rather than a guessed one. Overlay your own prices with `--costs`:
+cost rather than a guessed one.
+
+The price is looked up by the model name in the provider's reply. An exact match
+in the table or your overlay always wins. Otherwise a name without a vendor, like
+`gpt-4o-mini`, matches `openai/gpt-4o-mini` (or `anthropic/…` for Claude), and a
+dated name, like `gpt-4o-mini-2024-07-18`, uses the undated model's price. Nothing
+else is matched, so `gpt-4o-mini` can't pick up the price of `gpt-4o`.
+
+- Ollama models get a cost only if you price them yourself with `--costs`.
+- With `openai_compat`, OpenAI's price is used for OpenAI model names even when
+  `--base-url` points to another server.
+- `claude-haiku-5-5` has no built-in price, because Anthropic charges more per
+  token for prompts over 100,000 tokens.
+- OpenRouter's own spelling of newer Claude models may differ from the table's
+  (`claude-sonnet-5-5`). Those runs show no cost unless you add the name.
+
+Overlay your own prices with `--costs`:
 
 ```json
 { "my/model": { "prompt_per_m": 1.0, "completion_per_m": 2.0 } }
